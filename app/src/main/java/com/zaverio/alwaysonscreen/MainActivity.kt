@@ -26,6 +26,7 @@ class MainActivity : Activity() {
     private lateinit var date: TextView
     private lateinit var chargingStatus: TextView
     private var chargingReceiverRegistered = false
+    private var startedAutomaticallyByCharger = false
 
     private val chargingStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -50,9 +51,23 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        startedAutomaticallyByCharger =
+            intent.getBooleanExtra(EXTRA_STARTED_BY_CHARGER, false)
+
+        // These APIs allow this Activity to wake the display and appear above
+        // the keyguard when Android permits the Activity launch.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        } else {
+            @Suppress("DEPRECATION")
+            window.addFlags(
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+            )
+        }
 
         window.setBackgroundDrawableResource(android.R.color.black)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility =
@@ -107,6 +122,19 @@ class MainActivity : Activity() {
         showCurrentChargingState()
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_STARTED_BY_CHARGER, false)) {
+            startedAutomaticallyByCharger = true
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                setShowWhenLocked(true)
+                setTurnScreenOn(true)
+            }
+            showCurrentChargingState()
+        }
+    }
+
     override fun onStart() {
         super.onStart()
         val filter = IntentFilter().apply {
@@ -146,6 +174,12 @@ class MainActivity : Activity() {
     private fun showChargingState(isCharging: Boolean) {
         if (!::chargingStatus.isInitialized) return
 
+        if (isCharging) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+
         chargingStatus.text = if (isCharging) {
             "CHARGER CONNECTED"
         } else {
@@ -160,6 +194,10 @@ class MainActivity : Activity() {
             ChargingReceiver.PREFERENCES,
             Context.MODE_PRIVATE
         ).edit().putBoolean(ChargingReceiver.KEY_IS_CHARGING, isCharging).apply()
+
+        if (!isCharging && startedAutomaticallyByCharger) {
+            handler.post { finishAndRemoveTask() }
+        }
     }
 
     override fun onResume() {
@@ -177,5 +215,9 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         handler.removeCallbacks(clockUpdater)
         super.onDestroy()
+    }
+
+    companion object {
+        const val EXTRA_STARTED_BY_CHARGER = "started_by_charger"
     }
 }
